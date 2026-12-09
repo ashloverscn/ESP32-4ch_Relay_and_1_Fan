@@ -658,8 +658,15 @@ void broadcastState() {
 // --- Dimmer & Triac Control ---
 void setDimmerLevel(uint8_t val) {
     if (val > DIMMER_MAX) val = DIMMER_MAX;
+
+    // Save active speed before turning OFF (e.g., DIMMER 0 or ALL_OFF)
+    if (val == DIMMER_MIN && dimm_value > DIMMER_MIN && dimm_value <= DIMMER_MAX) {
+        lastActiveSpeed = dimm_value;
+        EEPROM.write(EEPROM_LAST_ACTIVE_DIMM, lastActiveSpeed);
+    }
+
     dimm_value = val;
-    triacState = (dimm_value > 0);
+    triacState = (dimm_value > DIMMER_MIN);
 
     if (dimm_value > DIMMER_MIN) {
         lastActiveSpeed = dimm_value;
@@ -686,6 +693,7 @@ void triacOff() {
 
 void dimm_Up() {
     if (!triacState) {
+        // First step increase when OFF restores remembered speed (defaulting to 1 if unset)
         uint8_t startLevel = (lastActiveSpeed > DIMMER_MIN && lastActiveSpeed <= DIMMER_MAX)
                              ? lastActiveSpeed
                              : 1;
@@ -747,7 +755,7 @@ void handleDimDownLongPress() {
     }
 }
 
-// --- Relay Control ---
+// --- Relay Control (Active-LOW) ---
 void setRelayState(int relay, bool turnOn) {
     if (relay < 1 || relay > 4) return;
     int pin = RelayPin1;
@@ -1118,8 +1126,20 @@ void handleCommand(String cmd) {
     else if (cmd.startsWith("DIMMER ")) setDimmerLevel(cmd.substring(7).toInt());
     else if (cmd == "DIMM_UP") dimm_Up();
     else if (cmd == "DIMM_DN") dimm_Dn();
-    else if (cmd == "ALL_ON") { setRelayState(1, true); setRelayState(2, true); setRelayState(3, true); setRelayState(4, true); setDimmerLevel(DIMMER_MAX); }
-    else if (cmd == "ALL_OFF") { setRelayState(1, false); setRelayState(2, false); setRelayState(3, false); setRelayState(4, false); setDimmerLevel(DIMMER_MIN); }
+    else if (cmd == "ALL_ON") {
+        setRelayState(1, true);
+        setRelayState(2, true);
+        setRelayState(3, true);
+        setRelayState(4, true);
+        triacOn();
+    }
+    else if (cmd == "ALL_OFF") {
+        setRelayState(1, false);
+        setRelayState(2, false);
+        setRelayState(3, false);
+        setRelayState(4, false);
+        triacOff();
+    }
     else if (cmd == "AP_MODE") { enterAPMode(); }
     else if (cmd == "STATUS") {
         logMessage(">> [STATUS REQUEST] Refreshing States...");

@@ -136,6 +136,15 @@ unsigned long wifiDisconnectedStartTime = 0;
 const unsigned long WIFI_AP_FALLBACK_TIMEOUT = 600000; // 10 minutes
 bool apModeActive = false;
 
+// --- GPIO 0 Button Press States (3s AP Mode & 10s Factory Reset) ---
+const int CONFIG_BUTTON_PIN = 0;
+unsigned long buttonPressStartTime = 0;
+bool buttonStateLast = HIGH;
+const unsigned long LONG_PRESS_DURATION = 3000;       // 3 seconds for AP Mode
+const unsigned long VERY_LONG_PRESS_DURATION = 10000; // 10 seconds for Factory Reset
+bool apTriggered = false;
+bool factoryResetTriggered = false;
+
 // Forward declarations
 void loadConfig();
 void saveConfig(String host, String ssid, String pass, bool mEn, String srv, int prt, String usr, String pwd, String tCmd, String tState, String wUser, String wPass);
@@ -146,6 +155,7 @@ void callbackMQTT(char* topic, byte* payload, unsigned int length);
 void logMessage(String msg);
 void broadcastState();
 void checkWiFiConnection();
+void checkButton();
 void enterAPMode();
 void performFactoryReset();
 void setupOTARoutes(bool requireAuth);
@@ -838,6 +848,40 @@ void handleButtonEvent(AceButton* button, uint8_t eventType, uint8_t buttonState
     }
 }
 
+// --- GPIO 0 Button Handler (3s AP Mode & 10s Factory Reset) ---
+void checkButton() {
+    int currentState = digitalRead(CONFIG_BUTTON_PIN);
+
+    if (currentState == LOW && buttonStateLast == HIGH) {
+        buttonPressStartTime = millis();
+        buttonStateLast = LOW;
+        apTriggered = false;
+        factoryResetTriggered = false;
+    }
+    else if (currentState == LOW && buttonStateLast == LOW) {
+        unsigned long heldTime = millis() - buttonPressStartTime;
+
+        // 10-Second Very Long Press: Factory Reset & Boot into AP Mode
+        if (heldTime >= VERY_LONG_PRESS_DURATION && !factoryResetTriggered) {
+            factoryResetTriggered = true;
+            logMessage(">> [FACTORY RESET] 10s Very Long Press detected! Erasing NVS & EEPROM and entering AP Mode...");
+            beepBuzzer(BUZZER_FREQ - 600, 250);
+            performFactoryReset();
+            delay(500);
+            enterAPMode();
+        }
+        // 3-Second Long Press: Enter AP Configuration Mode
+        else if (heldTime >= LONG_PRESS_DURATION && heldTime < VERY_LONG_PRESS_DURATION && !apTriggered && !apModeActive) {
+            apTriggered = true;
+            logMessage(">> 3s Long Press detected! Entering AP Configuration Mode...");
+            enterAPMode();
+        }
+    }
+    else if (currentState == HIGH && buttonStateLast == LOW) {
+        buttonStateLast = HIGH;
+    }
+}
+
 // --- ESP32 Web OTA Firmware Update Handler ---
 void setupOTARoutes(bool requireAuth) {
     server.on("/update", HTTP_POST, [requireAuth]() {
@@ -1162,6 +1206,8 @@ void setup() {
     EEPROM.begin(512);
     delay(1000);
 
+    pinMode(CONFIG_BUTTON_PIN, INPUT_PULLUP);
+
     pinMode(RelayPin1, OUTPUT);
     pinMode(RelayPin2, OUTPUT);
     pinMode(RelayPin3, OUTPUT);
@@ -1259,6 +1305,8 @@ void setup() {
 }
 
 void loop() {
+    checkButton();
+
     if (apModeActive) {
         server.handleClient();
         buttonRelay1.check();
